@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+html, body { overflow:hidden; background:#1A1410; }
+#wrap { position:relative; }
+canvas { position:absolute; top:0; left:0; display:block; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="bg"></canvas>
+  <canvas id="sc"></canvas>
+  <canvas id="fx"></canvas>
+</div>
+<script>
+/* =====================================================================
+   html-explainer-video ENGINE TEMPLATE
+   - Edit ONLY the "VIDEO CONFIG" block (palette, scene timings, draw fns).
+   - Do NOT change the ENGINE block at the bottom (__seek loop, transitions).
+   - Orientation: set W/H below. 1080x1920 = 9:16 (縦) / 1920x1080 = 16:9 (横).
+   - Read references/design-rules.md before editing. Key rules:
+       1) 文字幅予算: フォントpx × 文字数 ≤ 収容幅 を各テキストにコメントで明記
+          (日本語≈1.0× / 英数bold≈0.55×)。長い数字は measureText で自動縮小。
+       2) ホールド: 各シーンの最終要素が出てから次へ移るまで 2〜3秒。
+       3) 絵文字禁止: アイコンは icon() の Canvas 描画 or Unicode(✓ × ●)。
+   ===================================================================== */
+
+/* ▼▼▼ VIDEO CONFIG — edit here ▼▼▼ */
+
+const W = 1080, H = 1920;          // 縦9:16。横は 1920,1080 にして各シーンを左右分業へ
+window.__DUR = 24; window.__FPS = 30;
+
+// パレット: ★内容のイメージに合わせて毎回選ぶ（design-rules.md「6. 配色」の対応表）。主役テキストにだけ glow。
+//   bg0/bg/bg2 = 背景グラデ(上/中/下)、glow = 中央の淡い光、grid = ドット。背景もパレット連動なので
+//   accent と一緒に必ず内容のトーンへ替える（暖色=やさしい/信頼、寒色=テック/未来、ティール=自律/革新、紫=創造、緑=成長/安心、赤=警告/緊急）。
+const C = {
+  bg0:'#201810', bg:'#1A1410', bg2:'#120D0A',           // 背景3色（暖色の例。寒色なら '#101A26','#0E1620','#080D14' 等）
+  glow:'rgba(230,138,99,0.07)', grid:'rgba(95,70,52,0.32)', // 中央グロウ(accent系)/ドット格子(背景に馴染む暗色)
+  card:'rgba(36,28,22,0.97)',
+  accent:'#E68A63', accent2:'#7FAAD9', gold:'#E8B04B', green:'#6FBF8E', red:'#E2806E',
+  cream:'#F5EFE6', dim:'rgba(212,196,180,0.82)',
+};
+
+// シーンレジストリ: {key:{s:開始秒, e:終了秒}}。順に左→右へスライド遷移する。
+// 終了は「最終要素の出現時刻 + 2〜3秒(ホールド)」を必ず確保すること。
+const SCENES = {
+  title: { s:0.4,  e:7.0,  type:'hook'   },
+  cards: { s:7.0,  e:16.5, type:'card'   },
+  stats: { s:16.5, e:24.0, type:'stat'   },
+};
+// 各 type は meta.json(音声pipeline)へ書き出される。drop合わせ用に1つ 'reveal' を置くと良い。
+
+/* ---- 各シーンの描画関数。ox = 横スライドオフセット(クリップ済み) ---- */
+
+function drawTitle(t, ox) {
+  const s = SCENES.title.s, cx = W/2+ox;
+  // badge (pill)。28px×約16字=448 < 760(pill幅) OK
+  const bP = eoC(prog(t, s+0.2, s+0.9));
+  if (bP>0) {
+    const bw=760,bh=56,bx=cx-bw/2,by=H*0.30;
+    rr(sc,bx,by,bw,bh,28); sc.fillStyle=`rgba(230,138,99,${bP*0.13})`; sc.fill();
+    sc.strokeStyle=`rgba(230,138,99,${bP*0.6})`; sc.lineWidth=2; sc.stroke();
+    ctxText(`rgba(230,138,99,${bP})`, 500, 28, 'center');
+    sc.fillText('ここにバッジ（無料 / Zoom 等）', cx, by+bh/2);
+  }
+  // main title 1行目。88px×9字=792 < 960(W-120) OK
+  const t1 = eoC(prog(t, s+0.5, s+1.5));
+  ctxText(`rgba(245,239,230,${t1})`, 700, 88, 'center');
+  sc.fillText('メインタイトル一行目', cx, H*0.42);
+  // 強調行(主役)。glow を付けるのは主役だけ
+  const t2 = eoC(prog(t, s+0.9, s+1.9));
+  if (t2>0) {
+    glow(C.accent, t2*0.6, 42);
+    ctxText(`rgba(230,138,99,${t2})`, 900, 96, 'center');
+    sc.fillText('主役のキーワード', cx, H*0.50);
+    glowOff();
+  }
+  // divider + subtitle (ホールド: 最終要素は s+2.8 までに出し、e-2.5s 以上残す)
+  const dP = eoC(prog(t, s+1.6, s+2.4));
+  if (dP>0){ sc.strokeStyle=`rgba(230,138,99,${dP*0.5})`; sc.lineWidth=2;
+    line(cx-260*dP, H*0.555, cx+260*dP, H*0.555); }
+  const t3 = eoC(prog(t, s+2.0, s+2.9));
+  if (t3>0){ ctxText(`rgba(212,196,180,${t3})`, 400, 40, 'center');
+    sc.fillText('補足の一行（出典・対象など）', cx, H*0.60); }
+}
+
+function drawCards(t, ox) {
+  const s = SCENES.cards.s, in0 = s+TR, MX = 60+ox;
+  sectionHead(in0, t, '01', 'セクション見出し', '強調サブ見出し', MX);
+  // カード3枚。幅960。タイトル列とサブ列の幅予算をコメントで管理。
+  const ITEMS = [
+    { d:0.9, color:C.accent,  label:'項目タイトル その1', sub:'1行の説明テキスト（収容幅に収める）' },
+    { d:1.4, color:C.gold,    label:'項目タイトル その2', sub:'1行の説明テキスト（収容幅に収める）' },
+    { d:1.9, color:C.accent2, label:'項目タイトル その3', sub:'1行の説明テキスト（収容幅に収める）' },
+  ];
+  const Y0 = H*0.30, CH = 240, CG = 22;
+  ITEMS.forEach((it,i) => {
+    const p = eoC(prog(t, in0+it.d, in0+it.d+0.65)); if (p<0.01) return;
+    const y = Y0+i*(CH+CG), sly = lerp(24,0,p);
+    sc.save(); sc.globalAlpha=p;
+    rr(sc, MX, y+sly, 960, CH, 20); sc.fillStyle=C.card; sc.fill();
+    sc.fillStyle=it.color; sc.fillRect(MX, y+sly, 6, CH);      // 左アクセントバー
+    // label 52px×最大12字=624 < 880(960-80) OK
+    ctxText(C.cream, 700, 52, 'left'); sc.textBaseline='top';
+    sc.fillText(it.label, MX+44, y+sly+58);
+    // sub 36px×最大22字=792 < 880 OK
+    ctxText(C.dim, 300, 36, 'left'); sc.textBaseline='top';
+    sc.fillText(it.sub, MX+44, y+sly+138);
+    sc.restore();
+  });
+}
+
+function drawStats(t, ox) {
+  const s = SCENES.stats.s, in0 = s+TR, MX = 60+ox;
+  sectionHead(in0, t, '02', '数字で見る', '強調サブ見出し', MX);
+  // 大きい数字＋単位は左ゾーンに自動フィット(measureTextでオーバー時に縮小)。
+  const STATS = [
+    { d:1.0, color:C.accent, big:'4日',   unit:'',   label:'ラベル一行', sub:'補足の一行' },
+    { d:1.5, color:C.gold,   big:'5',     unit:'日', label:'ラベル一行', sub:'補足の一行' },
+    { d:2.0, color:C.green,  big:'3〜10', unit:'倍', label:'ラベル一行', sub:'補足の一行' },
+  ];
+  const Y0 = H*0.30, CH = 300, CG = 20;
+  STATS.forEach((st,i) => {
+    const p = eoC(prog(t, in0+st.d, in0+st.d+0.65)); if (p<0.01) return;
+    const y = Y0+i*(CH+CG), sly = lerp(22,0,p);
+    sc.save(); sc.globalAlpha=p;
+    rr(sc, MX, y+sly, 960, CH, 20); sc.fillStyle=C.card; sc.fill();
+    sc.fillStyle=st.color; sc.fillRect(MX, y+sly, 6, CH);
+    // --- 数字: 左ゾーン(幅370)に自動フィット ---
+    const zoneX=MX+40, zoneMaxW=370; let bigSz=140, unitSz=48, gap=st.unit?10:0;
+    sc.font=fnt(900,bigSz); let bw=sc.measureText(st.big).width;
+    sc.font=fnt(700,unitSz); let uw=st.unit?sc.measureText(st.unit).width:0;
+    let tot=bw+gap+uw; if(tot>zoneMaxW){const k=zoneMaxW/tot; bigSz*=k; unitSz*=k; bw*=k; uw*=k; tot=zoneMaxW;}
+    const gx=zoneX+(zoneMaxW-tot)/2;
+    sc.textAlign='left'; sc.textBaseline='middle';
+    glow(st.color, 1, 22); sc.font=fnt(900,bigSz); sc.fillStyle=st.color;
+    sc.fillText(st.big, gx, y+sly+CH/2); glowOff();
+    if (st.unit){ sc.font=fnt(700,unitSz); sc.fillStyle=st.color;
+      sc.fillText(st.unit, gx+bw+gap, y+sly+CH/2+bigSz*0.17); }
+    // divider + 右ゾーン(MX+490〜MX+930)
+    sc.strokeStyle='rgba(255,255,255,0.1)'; sc.lineWidth=1; line(MX+455,y+sly+50,MX+455,y+sly+CH-50);
+    ctxText(C.cream, 700, 34, 'left'); sc.fillText(st.label, MX+490, y+sly+CH/2-26);
+    ctxText(C.dim, 300, 26, 'left');   sc.fillText(st.sub,   MX+490, y+sly+CH/2+28);
+    sc.restore();
+  });
+}
+
+// シーンkey → 描画関数
+const DRAWERS = { title:drawTitle, cards:drawCards, stats:drawStats };
+
+/* ▲▲▲ VIDEO CONFIG ▲▲▲ */
+
+
+/* =====================================================================
+   ENGINE — do not edit below
+   ===================================================================== */
+window.__W=W; window.__H=H;
+window.__SCENES = Object.entries(SCENES).map(([k,v])=>({type:v.type||k, in:v.s}));
+const wrap=document.getElementById('wrap'); wrap.style.width=W+'px'; wrap.style.height=H+'px';
+document.body.style.width=W+'px'; document.body.style.height=H+'px';
+const BGC=document.getElementById('bg'),SCC=document.getElementById('sc'),FXC=document.getElementById('fx');
+[BGC,SCC,FXC].forEach(c=>{c.width=W;c.height=H;});
+const bg=BGC.getContext('2d'), sc=SCC.getContext('2d'), fx=FXC.getContext('2d');
+const TR=0.55;
+const eioC=t=>t<.5?4*t*t*t:1-((-2*t+2)**3)/2;
+const eoC=t=>1-(1-t)**3;
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const prog=(t,s,e)=>clamp((t-s)/(e-s),0,1);
+const lerp=(a,b,p)=>a+(b-a)*p;
+const JF='"Helvetica Neue","Hiragino Kaku Gothic ProN","Hiragino Sans","Arial",sans-serif';
+function fnt(w,sz){return `${w} ${sz}px ${JF}`;}
+function ctxText(fill,wt,sz,align){sc.fillStyle=fill;sc.font=fnt(wt,sz);sc.textAlign=align;sc.textBaseline='middle';}
+function glow(col,a,blur){sc.shadowColor=col;sc.shadowBlur=blur;}  // a は呼び出し互換用(未使用)
+function glowOff(){sc.shadowBlur=0;sc.shadowColor='transparent';}
+function line(x1,y1,x2,y2){sc.beginPath();sc.moveTo(x1,y1);sc.lineTo(x2,y2);sc.stroke();}
+function rr(ctx,x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.lineTo(x+w-r,y);ctx.quadraticCurveTo(x+w,y,x+w,y+r);
+  ctx.lineTo(x+w,y+h-r);ctx.quadraticCurveTo(x+w,y+h,x+w-r,y+h);ctx.lineTo(x+r,y+h);ctx.quadraticCurveTo(x,y+h,x,y+h-r);
+  ctx.lineTo(x,y+r);ctx.quadraticCurveTo(x,y,x+r,y);ctx.closePath();}
+// 共通セクション見出し（番号 + 見出し + 強調サブ見出し）
+function sectionHead(in0,t,num,head,sub,MX){
+  const nP=eoC(prog(t,in0,in0+0.4)); sc.textAlign='left'; sc.textBaseline='top'; sc.save();
+  sc.globalAlpha=nP; sc.font=fnt(700,28); sc.fillStyle=C.accent; sc.fillText(num,MX,H*0.115);
+  const tP=eoC(prog(t,in0+0.2,in0+1.0));
+  sc.globalAlpha=tP; sc.font=fnt(700,72); sc.fillStyle=C.cream; sc.fillText(head,MX,H*0.135);
+  sc.font=fnt(900,80); sc.fillStyle=C.accent; glow(C.accent,tP*0.4,16); sc.fillText(sub,MX,H*0.135+96); glowOff();
+  sc.restore();
+}
+// Unicode/Canvas アイコン（絵文字は使わない）。必要に応じ name を増やす。
+function icon(ctx,name,cx,cy,r,color,a){
+  ctx.save();ctx.globalAlpha=a;ctx.strokeStyle=color;ctx.lineWidth=3;ctx.lineJoin='round';ctx.lineCap='round';
+  if(name==='check'){ctx.beginPath();ctx.arc(cx,cy,r*0.85,0,Math.PI*2);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(cx-r*0.4,cy);ctx.lineTo(cx-r*0.1,cy+r*0.35);ctx.lineTo(cx+r*0.45,cy-r*0.35);ctx.stroke();}
+  else if(name==='chat'){rr(ctx,cx-r,cy-r*0.8,r*2,r*1.4,8);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(cx-r*0.4,cy+r*0.6);ctx.lineTo(cx-r*0.2,cy+r*1.0);ctx.lineTo(cx,cy+r*0.6);ctx.stroke();}
+  else if(name==='nodes'){[[0,-0.55],[-0.6,0.5],[0.6,0.5]].forEach(([dx,dy])=>{ctx.beginPath();ctx.arc(cx+dx*r,cy+dy*r,r*0.24,0,Math.PI*2);ctx.stroke();});
+    ctx.beginPath();ctx.moveTo(cx-r*0.12,cy-r*0.35);ctx.lineTo(cx-r*0.48,cy+r*0.3);ctx.moveTo(cx+r*0.12,cy-r*0.35);ctx.lineTo(cx+r*0.48,cy+r*0.3);ctx.stroke();}
+  ctx.restore();
+}
+function drawBG(){
+  const g=bg.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,C.bg0||'#201810');g.addColorStop(0.5,C.bg);g.addColorStop(1,C.bg2||'#120D0A');
+  bg.fillStyle=g;bg.fillRect(0,0,W,H);
+  bg.fillStyle=C.grid;
+  for(let y=40;y<H;y+=80)for(let x=40;x<W;x+=80){bg.beginPath();bg.arc(x,y,1.5,0,Math.PI*2);bg.fill();}
+  const rg=bg.createRadialGradient(W*0.5,H*0.28,0,W*0.5,H*0.28,Math.max(W,H)*0.5);
+  rg.addColorStop(0,C.glow||'rgba(230,138,99,0.07)');rg.addColorStop(1,'rgba(0,0,0,0)');
+  bg.fillStyle=rg;bg.fillRect(0,0,W,H);
+}
+function scX(k,t){const{s,e}=SCENES[k];
+  if(t<s+TR)return lerp(W,0,eioC(prog(t,s,s+TR)));
+  if(t<e-TR)return 0; return lerp(0,-W,eioC(prog(t,e-TR,e)));}
+function activeS(k,t){const{s,e}=SCENES[k];return t>=s-0.05&&t<=e+0.05;}
+window.__seek=function(t){
+  bg.clearRect(0,0,W,H);sc.clearRect(0,0,W,H);fx.clearRect(0,0,W,H);
+  drawBG();
+  Object.keys(SCENES).forEach(k=>{
+    if(!activeS(k,t)||!DRAWERS[k])return;
+    const ox=scX(k,t); const cx1=Math.max(0,ox),cx2=Math.min(W,ox+W);
+    if(cx2<=cx1)return;
+    sc.save();sc.beginPath();sc.rect(cx1,0,cx2-cx1,H);sc.clip();
+    DRAWERS[k](t,ox);sc.restore();
+  });
+  for(let y=0;y<H;y+=4){fx.fillStyle='rgba(0,0,0,0.02)';fx.fillRect(0,y,W,2);}
+  const vg=fx.createRadialGradient(W/2,H/2,Math.min(W,H)*0.3,W/2,H/2,Math.max(W,H)*0.62);
+  vg.addColorStop(0,'rgba(0,0,0,0)');vg.addColorStop(0.72,'rgba(0,0,0,0.06)');vg.addColorStop(1,'rgba(0,0,0,0.62)');
+  fx.fillStyle=vg;fx.fillRect(0,0,W,H);
+  const fi=prog(t,0,0.6),fo=1-prog(t,window.__DUR-0.55,window.__DUR);
+  const fa=Math.min(fi,fo);
+  if(fa<0.999){fx.fillStyle=`rgba(0,0,0,${1-fa})`;fx.fillRect(0,0,W,H);}
+};
+window.__stop=function(){};
+</script>
+</body>
+</html>
