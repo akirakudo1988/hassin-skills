@@ -23,22 +23,20 @@
 - 生成プロンプトに **時間帯・明るさ・トーン**（例：「明るい朝の光」「日中の窓辺」「柔らかい自然光」）を明示する。
 - **明るい実写は文字が乗りにくい**ので必ず：(a) 文字が来る位置に**余白/暗部**を確保するよう指示、(b) グレーディングで暗くしすぎず、代わりに**テキスト側へ半透明の座布団・ドロップシャドウ**を足す、(c) スタイルは `daylight/breeze/mono` 等の明るい系と合わせると統一感が出る。
 
-## 1. 素材を生成（Lovart）
-鍵は `LOVART_ACCESS_KEY` / `LOVART_SECRET_KEY`。`~/.claude/skills/lovart/agent_skill.py` を使う。
+## 1. 素材を生成
 
-### 動画 b-roll ＝ Seedance 2.0
+### 動画 b-roll ＝ Gemini Omni Flash Preview（標準・Interactions API・一発完結）
+**Gemini Omni Flash Preview**（`gemini-omni-flash-preview`）で b-roll を直接生成する。鍵 `GEMINI_API_KEY` は**ナレ/BGMと同じ `.env`**（`~/.config/hassin/.env`）を `--env-file` で読む（このスキルのキー参照は1箇所に統一）。`assets/gen-video.mjs` が1リクエストで完結する（非同期ポーリング不要）。
 ```bash
-python3 ~/.claude/skills/lovart/agent_skill.py --ak "$LOVART_ACCESS_KEY" --sk "$LOVART_SECRET_KEY" chat \
-  --prompt "Seedance 2.0で、オーバーレイ用の縦9:16・約5秒のシネマティック背景動画。内容に合った映像。暗くムーディー、画面中央は静かで余白多め、文字・ロゴなし、人物なし、なめらかなスローカメラ。" \
-  --prefer-models '{"VIDEO":["generate_video_seedance_2_0"]}' --json --download > broll/lovart.log 2>&1
+ENV=~/.config/hassin/.env
+node --env-file=$ENV ~/.claude/skills/sns-title-video/assets/gen-video.mjs \
+  "オーバーレイ用のシネマティック背景。内容に合った映像。暗くムーディー、画面中央は静かで余白多め、文字・ロゴ・人物なし、なめらかなスローカメラ。" \
+  broll/omni_01.mp4 9:16
 ```
-- **動画生成は数分かかり、`chat` が `final_status: timeout` で返ることがある**（生成自体は継続）。その場合は返ってきた `thread_id` で回収：
-```bash
-python3 ~/.claude/skills/lovart/agent_skill.py --timeout 900 watch \
-  --thread-id <THREAD_ID> --output-dir broll --interval 15 > broll/watch.log 2>&1
-# 完了で broll/lovart_xxxx.mp4 がダウンロードされる（"event":"artifact" の local_path）
-```
-- プロンプトに必ず「**文字なし・中央静か・暗め・9:16**」を入れる（後で文字を重ねるため）。テーマ色（青緑黄）も指定すると馴染む。
+- 引数: `<プロンプト> <出力.mp4> [9:16|16:9]`。縦型は `9:16`、横型(`?orient=h`)は `16:9`。
+- 内部は **Interactions API**（`POST /v1beta/interactions`）。`response_format:{type:"video",aspect_ratio:...}` を指定すると `status:"completed"` で即座にbase64動画データが返る（実測：9:16で720×1280・10秒クリップ、数十秒で完了）。
+- 解像度は現状720p固定。より高解像度が必要なら veo（`veo-3.1-lite-generate-preview`・`predictLongRunning`・1080p対応）に切替可（詳細: https://ai.google.dev/gemini-api/docs/omni ）。
+- プロンプトには必ず「**文字なし・中央静か・暗め（or 内容に合う明るさ）**」を入れる（後で文字を重ねるため）。グレーディング以降は手順3〜4の流れで合成する。
 
 ### 静止画 ＝ GPT‑Image2
 `assets/gen-image.mjs`（`image.json` を読む）。動かしたい場合はエンジンの `media`（CSSケンバーンズ）で静止画を背景にしてもよい（この場合は外部合成不要）。
@@ -72,6 +70,36 @@ ffmpeg -y -i bg_only.mp4 -i broll/broll_graded.mp4 -framerate 30 -i frames_text/
 - `setpts=PTS+<IN>/TB` で b-roll を IN 秒へ遅延、`enable='between(t,IN,OUT)'` でそのシーンだけ表示、`fade ... :alpha=1` で前後をクロスフェード。
 - 透過文字 `frames_text/%05d.png` を最前面に重ね（`format=auto` でアルファ保持）。
 - 複数シーンに入れる場合は `[1]`を素材ごとに増やし、`overlay ... enable` を連結する。
+
+### 4.5 全シーンにb-rollを敷く（＝連続b-roll）＋ 黒/白トランジション（既定）
+**b-rollが全シーンで連続する場合、下地(bg_only)の地色がフェードの隙間から覗いて“変な色のトランジション”になる**（例：lagoonの青がシーン境界で見える）。これを避けるため、**下地をスタイル背景ではなく単色（黒 or 白）に置き換える**＝シーン切り替えが単色ディップになりクリーンに繋がる（ユーザー明示・2026-07-02）。
+- **色の選び方**：b-rollが暗め/暖色/シリアス＝**黒ディップ**。b-rollが明るい/ハイキー/清潔感＝**白ディップ**。内容に合わせて最適化する。
+- 手順：`bg_only.mp4` を作らず、合成の入力0を **lavfi単色**にする（黒＝`color=c=black`、白＝`color=c=white`）。各b-rollは今まで通り 0.3〜0.4秒のalphaフェードで前後を繋ぐ＝境界だけ単色に沈む。
+- グレーディング済みb-rollは各シーン尺で個別に用意（alphaフェード内包・`qtrle`のmov推奨＝アルファ保持）。窓は**シーンの`in`時刻で背中合わせ**に割る（例：0→4.05→8.4→…）。
+```bash
+# 全6シーンにb-rollを敷く例（黒ディップ）。g1..g6=各シーン尺でグレーディング&alphaフェード済みmov
+ffmpeg -y -f lavfi -i color=c=black:s=1080x1920:r=30:d=<総尺> \
+ -i broll/g1.mov -i broll/g2.mov -i broll/g3.mov -i broll/g4.mov -i broll/g5.mov -i broll/g6.mov \
+ -framerate 30 -i frames_text/%05d.png -i audio.m4a \
+ -filter_complex "\
+[1]setpts=PTS+0/TB[b1];[0][b1]overlay=0:0:enable='between(t,0,4.05)':eof_action=pass[c1];\
+[2]setpts=PTS+4.05/TB[b2];[c1][b2]overlay=0:0:enable='between(t,4.05,8.4)':eof_action=pass[c2];\
+[3]setpts=PTS+8.4/TB[b3];[c2][b3]overlay=0:0:enable='between(t,8.4,11.95)':eof_action=pass[c3];\
+[4]setpts=PTS+11.95/TB[b4];[c3][b4]overlay=0:0:enable='between(t,11.95,16.5)':eof_action=pass[c4];\
+[5]setpts=PTS+16.5/TB[b5];[c4][b5]overlay=0:0:enable='between(t,16.5,20.25)':eof_action=pass[c5];\
+[6]setpts=PTS+20.25/TB[b6];[c5][b6]overlay=0:0:enable='between(t,20.25,27.75)':eof_action=pass[bgc];\
+[bgc][7]overlay=0:0:format=auto[v]" \
+ -map "[v]" -map 8:a -c:v libx264 -profile:v high -crf 17 -preset slow -pix_fmt yuv420p -movflags +faststart -r 30 -c:a aac -b:a 256k -shortest out.mp4
+```
+- **白文字が乗るように**：連続b-rollは暗めスタイル（`lagoon`/`wave`/`azure`等＝cream文字）を選び、b-rollは`brightness=-0.15〜-0.18`＋vignetteで沈める。白ディップにする時は逆に明るいスタイル＋暗い文字。
+- 各シーン尺グレーディングの例（alphaフェード込み・qtrle）:
+```bash
+DUR=4.05
+ffmpeg -y -i broll/01.mp4 -t $DUR \
+ -vf "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,eq=brightness=-0.17:saturation=0.88:contrast=1.02,gblur=sigma=1.1,vignette=PI/4.2,format=yuva420p,fade=t=in:st=0:d=0.35:alpha=1,fade=t=out:st=$(echo "$DUR-0.35"|bc):d=0.35:alpha=1,setpts=PTS-STARTPTS" \
+ -an -c:v qtrle broll/g1.mov
+```
+- 検証は**シーン境界の時刻**（各 `in` 秒）でもフレーム抽出し、境界が単色ディップになっている（地色が覗いていない）ことを確認する。
 
 ## 5. 検証
 - 対象シーンのフレームを抽出して「背景動画が出ているか／文字が読めるか」を確認。

@@ -42,12 +42,12 @@ user-invocable: true
 
 ## ★ さらに上質に（背景メディア＝b-roll/静止画）
 もう一段“映像作品”っぽくしたい時は、**効くシーン（hook/数字/CTA/“理由”のカード等）の背面**に内容連動のビジュアルを敷く:
-- 動画 b-roll ＝ **Lovart Seedance 2.0**、静止画 ＝ **GPT‑Image2**（`assets/gen-image.mjs`）。
+- 動画 b-roll ＝ **Gemini Omni Flash Preview**（標準・`assets/gen-video.mjs`・Interactions API/720p/一発完結・`GEMINI_API_KEY`）。静止画 ＝ **GPT‑Image2**（`assets/gen-image.mjs`）。
 - 前景の文字は**透過レイヤー**で別書き出し → 背景(b-roll)を暗めにグレーディングして**ffmpegで合成**（可読性確保）。
 - `render.js` の `--layer bg` / `--layer text --transparent` と `meta.json` のシーン時刻を使う。**手順とコマンドは `references/background-media.md`**。
 - **使い分け（既定）**：抽象＝情報シーン/地（安全・ブランド感）、**実写＝hook/CTAなど感情を動かす1〜2点**（臨場感）。実写は1〜2シーンに絞る。
 - **明るさは内容で選ぶ**：暗め＝高級/集中/シリアス、明るめ＝前向き/親しみ/日中。明るい実写は文字位置に余白/暗部＋テキストに座布団で可読性確保。
-- まず1〜2シーンから。背景は“感じさせる”用途で、**イメージ映像＝実写・事実ではない**（事実は文字で担保）。
+- まず1〜2シーンから。背景は”感じさせる”用途で、**イメージ映像＝実写・事実ではない**（事実は文字で担保）。
 
 ## ワークフロー（全体像）
 1. **入力を理解 → 要点抽出**（PDFは画像のことが多い→ `references/design-system.md` の手順でPNG化して読む）
@@ -59,16 +59,23 @@ user-invocable: true
 7.（任意）**ナレーション生成**（`narration.json` → `gen-voice.mjs`）
 8.（任意）**BGM生成**（`bgm.json` → `gen-bgm-lyria.mjs`）
 9.（任意）**ミックス＆多重化**（`mix.py` → ffmpegでmux）= 音声入り完成版
-10. **検証して納品**（ファイル名は日付サフィックス必須／聴いて確認を促す）
+10. **最終ファイルで見切れ自己確認 → 納品**（必須・後述／ファイル名は日付サフィックス必須／聴いて確認を促す）
+
+> **納品前の見切れ自己確認（必須）**：制作中の `--samples` だけで終わらせない。**合成・mux後の最終mp4から**各シーンの代表フレームを抽出し、テキストの見切れ・要素の被り・画像とテキストの間延びがないかを自分で目視してから納品する。縦横2本作る場合は**両方**確認。ユーザーから指摘される前に直すこと。
+> ```bash
+> # 最終mp4から各シーンの代表時刻を静止画抽出（例：2,6,11,16,22,28秒）
+> for t in 2 6 11 16 22 28; do ffmpeg -y -ss $t -i out.mp4 -frames:v 1 check_$t.png; done
+> ```
+> 横型は `out_h.mp4` も同様に。被り/見切れがあれば `fs` を下げる・行を分ける・余白を詰めてから再書き出し。
 
 ### 1. セットアップ
 ```bash
 WORK=~/Desktop/CC/<topic>-video; mkdir -p "$WORK"; cd "$WORK"
 SKILL=~/.claude/skills/sns-title-video
-cp "$SKILL"/assets/{template.html,render.js,gen-voice.mjs,gen-bgm-lyria.mjs,mix.py} .
+cp "$SKILL"/assets/{template.html,render.js,gen-voice.mjs,gen-bgm-lyria.mjs,gen-image.mjs,gen-video.mjs,mix.py} .
 mv template.html video.html
 # puppeteer-core を使えるように（既存環境を再利用）
-export NODE_PATH=~/Desktop/CC/opus48-video/node_modules   # 無ければ: npm i puppeteer-core
+npm i puppeteer-core          # 初回のみ（動画レンダリングに使用）
 ENV=~/.config/hassin/.env                    # GEMINI_API_KEY の場所
 ```
 
@@ -119,6 +126,8 @@ node render.js video.html "<topic>_SNS縦型_$(date +%Y%m%d).mp4"   # 本書き�
 # narration.json と bgm.json を書く（テンプレは references/audio-pipeline.md）
 node --env-file=$ENV gen-voice.mjs        # voice/*.wav + manifest.json
 node --env-file=$ENV gen-bgm-lyria.mjs    # lyria_raw.<ext>
+# b-roll動画(Omni Flash Preview)も同じ $ENV を使う（キー参照は1箇所）：
+# node --env-file=$ENV gen-video.mjs "プロンプト" broll/omni_01.mp4 9:16
 python3 mix.py                            # mix_voice_bgm.wav（声を前面＋BGMをダッキング）
 ffmpeg -y -i "<無音版>.mp4" -i mix_voice_bgm.wav -c:v copy -c:a aac -b:a 256k -ar 44100 -ac 2 -shortest \
   "<topic>_SNS縦型_ナレーション_$(date +%Y%m%d).mp4"
